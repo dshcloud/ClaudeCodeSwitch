@@ -1,5 +1,5 @@
 @echo off
-title Claude Code 账户列表
+title 已保存的 Claude Code 账号
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_cc_account.ps1" -Action list
 echo.
 pause

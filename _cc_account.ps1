@@ -26,6 +26,11 @@ $Store  = Join-Path $Root 'accounts'
 $Here   = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not (Test-Path $Store)) { New-Item -ItemType Directory -Force -Path $Store | Out-Null }
 
+# 文件名就是使用说明: 光看名字要能知道什么时候点哪个。改名只改这三行
+$RegisterBat  = '1、新账号登录后-点我保存.bat'
+$SwitchPrefix = '2、点我切换到-'
+$ListBat      = '3、查看已保存的账号.bat'
+
 function Read-Json($path) {
   if (-not (Test-Path $path)) { return $null }
   return [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
@@ -74,7 +79,7 @@ function Save-Creds($name) {
 }
 
 function Write-SwitchBat($name) {
-  $bat = Join-Path $Here ("切换到-" + $name + ".bat")
+  $bat = Join-Path $Here ($SwitchPrefix + $name + ".bat")
   # 每个元素都必须整体加括号: 数组里逗号优先级高于 +, 不加括号会把一行拆成多行
   $lines = @(
     '@echo off',
@@ -182,23 +187,21 @@ function Show-List {
   $files = @(Get-ChildItem $Store -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.meta.json' })
   Write-Host ""
   if ($files.Count -eq 0) {
-    Write-Host "尚无已注册账户 —— 先双击「注册当前账户.bat」。" -ForegroundColor Yellow
+    Write-Host "还没保存过任何账号 —— 先双击「$RegisterBat」。" -ForegroundColor Yellow
     return
   }
-  Write-Host "已注册账户 (双击对应 bat 即可切换):"
+  Write-Host "已保存的账号 (双击对应的 bat 就切过去):"
   foreach ($f in $files) {
     $i = Get-CredInfo $f.FullName
     if ($null -eq $i) { continue }
     # bat 被误删过就顺手补回来, 避免存档还在却没法双击切换
-    if (-not (Test-Path (Join-Path $Here ('切换到-' + $f.BaseName + '.bat')))) {
-      Write-SwitchBat $f.BaseName | Out-Null
-    }
+    $batName = $SwitchPrefix + $f.BaseName + '.bat'
+    if (-not (Test-Path (Join-Path $Here $batName))) { Write-SwitchBat $f.BaseName | Out-Null }
     $m = Read-Json (Join-Path $Store ($f.BaseName + '.meta.json'))
     $mail = ''; if ($null -ne $m) { $mail = [string]$m.email }
     $mark = '  '; if ($null -ne $cur -and $i.Fingerprint -eq $cur.Fingerprint) { $mark = '* ' }
     $flag = ''; if ($i.RefreshExp -lt (Get-Date)) { $flag = '   [已过期, 需重新 login]' }
-    $batName = '切换到-' + $f.BaseName + '.bat'
-    Write-Host ("{0}{1,-28} {2,-32} {3,-6} 有效至 {4:yyyy-MM-dd}{5}" -f $mark, $batName, $mail, $i.Sub, $i.RefreshExp, $flag)
+    Write-Host ("{0}{1,-34} {2,-32} {3,-6} 有效至 {4:yyyy-MM-dd}{5}" -f $mark, $batName, $mail, $i.Sub, $i.RefreshExp, $flag)
   }
   Write-Host ""
   Write-Host "*  = 当前正在用的账户" -ForegroundColor DarkGray
@@ -224,7 +227,7 @@ function Do-Register {
   if ($mail -match '^([^@]+)@') { $default = To-SafeName $Matches[1] }
   $n = $Name
   if ([string]::IsNullOrWhiteSpace($n) -and -not $NoPrompt) {
-    Write-Host "起个短名字, 只用字母数字 (它会成为文件名 切换到-XXX.bat)" -ForegroundColor DarkGray
+    Write-Host "起个短名字, 只用字母数字 (它会成为文件名 ${SwitchPrefix}XXX.bat)" -ForegroundColor DarkGray
     $n = Read-Host "名字 (直接回车用 '$default')"
   }
   if ([string]::IsNullOrWhiteSpace($n)) { $n = $default }
@@ -259,7 +262,7 @@ function Do-Use {
   $src = Join-Path $Store ($n + '.json')
   if (-not (Test-Path $src)) {
     Write-Host "找不到账户 '$n' 的凭据存档 —— 可能被删了, 或者还没注册过。" -ForegroundColor Red
-    Write-Host "先 /login 到那个账户, 再双击「注册当前账户.bat」重新生成。" -ForegroundColor Yellow
+    Write-Host "先 /login 到那个账号, 再双击「$RegisterBat」重新生成。" -ForegroundColor Yellow
     Show-List
     exit 1
   }
