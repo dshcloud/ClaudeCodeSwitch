@@ -1,0 +1,17 @@
+# 自动生成的一键切换文件: 文件名里带账户名, 属于个人信息
+切换到-*.bat
+switch-*.bat
+
+# 凭据相关, 一个都不许进版本库
+.credentials.json
+*credentials*.json
+accounts/
+*.meta.json
+.claude.json
+.claude.json.bak
+*.bak
+
+# 杂项
+Thumbs.db
+desktop.ini
+*.log

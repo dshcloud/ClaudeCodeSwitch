@@ -1,0 +1,80 @@
+# ClaudeCodeSwitch
+
+Windows 上给 **Claude Code** 做多账户一键切换：双击一个 bat 就换号，**不用走 `/login`**，
+而且 memory、会话历史、skills、settings 全都照旧共享。
+
+有多个订阅（比如额度轮换、个人号 + 团队号）时用得上：一个号撞到 session limit，双击另一个号的 bat，
+新开的 Claude Code 立刻用新号继续干活。
+
+## 怎么用
+
+1. 把这个目录放到本地任意位置（例：`F:\ClaudeCodeSwitch`）。
+2. 在 Claude Code 里 `/login` 到 **账户 A** → 双击 **`注册当前账户.bat`** → 起个短名字（回车用邮箱前缀）
+   → 自动生成 **`切换到-<名字>.bat`**。
+3. `/login` 到 **账户 B** → 再双击一次 `注册当前账户.bat` → 生成 B 的 bat。
+4. 从此要换号，双击对应的 `切换到-xxx.bat` 就行。`查看账户列表.bat` 可以看已注册的号、当前在用哪个、凭据什么时候过期。
+
+之后每个账户只需在**首次**注册时 login 一次，后面永远是双击切换。
+
+## 原理
+
+Claude Code 的登录身份，唯一载体就是这一个文件：
+
+```
+%USERPROFILE%\.claude\.credentials.json
+```
+
+所以本工具做的事非常简单：**把这个文件换掉**。配置目录（`%USERPROFILE%\.claude\`）完全不动，
+因此 memory、`projects\` 下的会话历史、skills、settings 一样都不会变 —— 共享面跟你手动 `/login` 完全一致。
+
+凭据存档放在 **`%USERPROFILE%\.claude\accounts\`**（**不在本仓库里**，绝不会被 git 提交）。
+
+顺带做的一件事：`.claude.json` 里缓存着 `oauthAccount`（账户名、席位类型）。
+实测它**不会**因为换了 token 而自动纠正，界面会一直显示切换前那个账户名，
+所以切换时会把这两个缓存键清掉（**写盘前先校验 JSON 合法、并留 `.claude.json.bak` 备份**），让 Claude Code 下次启动重新拉取。
+
+## 已知行为（都是实测出来的，别当 bug）
+
+- **正在跑的会话不会被打断。** 它们用的是内存里已有的 token，换文件不影响它们，也不需要关掉。
+- **但旧会话可能把切换顶回去。** 一个仍在运行的旧账户会话，在自己刷新 token 时会把
+  `.credentials.json` 写回它那个账户。发现"怎么又变回去了"就是这个原因 —— 再双击一次即可；
+  想彻底稳定，先关掉旧账户那边的会话。会话越多越容易撞上。
+- **切换只对"之后新开的" Claude Code 生效。** 已经开着的窗口不会中途换号。
+- **凭据是明文的。** 这不是本工具引入的 —— Claude Code 在 Windows 上本来就把 token 明文存在
+  `.credentials.json`。因此：`accounts\` 目录别放共享盘/同步盘，也别提交进任何仓库。
+- **账户名只支持字母数字**（`- _` 也行）。它要进 bat 文件名和命令行参数，中文在 cmd 的 GBK 管道里会坏。
+- 凭据存档里的 refresh token 有有效期（约一个月）。过期的号列表里会标 `[已过期]`，
+  切过去仍要 login 一次，重新注册即可刷新。
+
+## 环境
+
+- Windows + Windows PowerShell 5.1（系统自带，不需要装 PowerShell 7）
+- 无任何外部依赖（不需要 python、不需要 gh）
+- 实测于 Claude Code 2.1.x
+
+## 文件说明
+
+| 文件 | 作用 |
+|---|---|
+| `注册当前账户.bat` | 把当前登录的账户存档，并生成它专属的 `切换到-xxx.bat` |
+| `查看账户列表.bat` | 列出已注册账户、当前在用哪个、凭据有效期 |
+| `_cc_account.ps1` | 核心逻辑（三个动作：`register` / `use` / `list`） |
+| `切换到-xxx.bat` | 自动生成的一键切换文件；**含账户名，故已在 `.gitignore` 里排除** |
+
+命令行也能用（不双击的话）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File _cc_account.ps1 -Action list
+powershell -ExecutionPolicy Bypass -File _cc_account.ps1 -Action register -Name alice
+powershell -ExecutionPolicy Bypass -File _cc_account.ps1 -Action use -Name alice
+```
+
+## 安全说明
+
+- 本工具**只在本机复制文件**，不联网、不上传、不读取对话内容。
+- 完整 token 从不打印；列表里做身份比对用的是 refresh token 尾 8 位。
+- 仓库里**不包含任何凭据**：`accounts\`、生成的 `切换到-*.bat`、`.claude.json.bak` 全部被 `.gitignore` 排除。
+
+## License
+
+MIT
