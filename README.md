@@ -13,6 +13,7 @@ Windows 上给 **Claude Code** 做多账号一键切换：双击一个 bat 就�
 ```
 1、新账号登录后-点我保存.bat      ← 刚 /login 了一个号, 点这个把它存下来
 3、查看已保存的账号.bat            ← 看存了哪些号 / 现在在用哪个 / 什么时候过期
+4、删除不要的账号.bat              ← 删存档 (单个或全部, 连同它的切换文件一起删)
 ```
 
 点过一次第 1 步之后, 目录里才会出现按**你自己**的账号名生成的切换文件:
@@ -76,9 +77,12 @@ Claude Code 的登录身份，唯一载体就是这一个文件：
 | `1、新账号登录后-点我保存.bat` | 把当前登录的账号存档，并生成它专属的切换文件 |
 | `2、点我切换到-xxx.bat` | 自动生成的一键切换文件；**含账号名，故已在 `.gitignore` 里排除** |
 | `3、查看已保存的账号.bat` | 列出已保存的号、当前在用哪个、凭据有效期 |
-| `_cc_account.ps1` | 核心逻辑（三个动作：`register` / `use` / `list`） |
+| `4、删除不要的账号.bat` | 删掉不要的存档（输名字删单个、输 `all` 全删；切换文件一起删） |
+| `_cc_account.ps1` | 核心逻辑（四个动作：`register` / `use` / `list` / `remove`） |
 
-想改文件名的话，改 `_cc_account.ps1` 顶部那三行变量即可，生成的文件会跟着变。
+想改文件名的话，改 `_cc_account.ps1` 顶部那四行变量即可，生成的文件会跟着变。
+
+删掉的切换 bat **绝不会被自动补回**——删除就是删除；只有重新保存（第 1 步）或删掉的存档重新建档时才会再生成。
 
 命令行也能用（不双击的话）：
 
@@ -86,6 +90,7 @@ Claude Code 的登录身份，唯一载体就是这一个文件：
 powershell -ExecutionPolicy Bypass -File _cc_account.ps1 -Action list
 powershell -ExecutionPolicy Bypass -File _cc_account.ps1 -Action register -Name alice
 powershell -ExecutionPolicy Bypass -File _cc_account.ps1 -Action use -Name alice
+powershell -ExecutionPolicy Bypass -File _cc_account.ps1 -Action remove -Name alice
 ```
 
 ## 安全说明

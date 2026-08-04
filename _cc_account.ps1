@@ -246,11 +246,13 @@ function Show-List {
       elseif (-not [string]::IsNullOrWhiteSpace($curMail) -and $mail -eq $curMail) { $mark = '~ '; $anyLoose = $true }
     }
     $flag = ''; if ($i.RefreshExp -lt (Get-Date)) { $flag = '   [已过期, 需重新 login]' }
+    if (-not (Test-Path (Join-Path $Here $batName))) { $flag = '   [切换bat已删]' + $flag }
     Write-Host ("{0}{1,-34} {2,-32} {3,-6} 有效至 {4:yyyy-MM-dd}{5}" -f $mark, $batName, $mail, $i.Sub, $i.RefreshExp, $flag)
   }
   Write-Host ""
   Write-Host "*  = 当前正在用的账户" -ForegroundColor DarkGray
   if ($anyLoose) { Write-Host "~  = 同一个账号的存档 (token 已刷新, 认不出具体是哪一份)" -ForegroundColor DarkGray }
+  Write-Host "要删除存档: 双击「$RemoveBat」" -ForegroundColor DarkGray
 }
 
 function Remove-AccountFiles($base) {
@@ -413,10 +415,14 @@ function Do-Use {
       # 名字仍与目标撞车(账号名恰好就叫 previous): 宁可不存回, 也绝不覆盖马上要读走的存档
       Write-Host "当前登录与 '$n' 同名同号, 已跳过存回以免覆盖目标存档。" -ForegroundColor DarkGray
     } else {
-      if ($isNewName) { Write-Host "原账户尚未注册过, 已自动存档为 '$curName'" -ForegroundColor DarkGray }
       Save-Creds $curName
-      Write-SwitchBat $curName | Out-Null
-      Write-Host "原账户 '$curName' 已存好, 可随时双击切回。" -ForegroundColor DarkGray
+      if ($isNewName) {
+        # 只有全新存档才配生成切换 bat; 已有存档的 bat 是否存在 = 用户的删除意图, 绝不复活
+        Write-Host "当前登录已自动存档为 '$curName' (切走前保存; 不想要就双击「$RemoveBat」删掉)" -ForegroundColor DarkGray
+        Write-SwitchBat $curName | Out-Null
+      } else {
+        Write-Host "原账户已存回 '$curName'。" -ForegroundColor DarkGray
+      }
     }
   }
 
