@@ -31,9 +31,29 @@ $RegisterBat  = '1、新账号登录后-点我保存.bat'
 $SwitchPrefix = '2、点我切换到-'
 $ListBat      = '3、查看已保存的账号.bat'
 
+$script:WarnedPaths = @{}
+function Warn-BadFile($path, $what) {
+  # 同一个文件一次运行里只提醒一次: 存档要被遍历好几遍, 不去重会把提示刷成噪音
+  $k = [string]$path
+  if ($script:WarnedPaths.ContainsKey($k)) { return }
+  $script:WarnedPaths[$k] = $true
+  Write-Host "$what, 本次跳过: $(Split-Path -Leaf $path)" -ForegroundColor Yellow
+  Write-Host "  修复办法: /login 到这个账号, 再双击「$RegisterBat」重新保存一次。" -ForegroundColor DarkGray
+}
+
 function Read-Json($path) {
   if (-not (Test-Path $path)) { return $null }
-  return [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+  $raw = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
+  # 实测遇到过断电后文件长度不变、内容全成 \0 的存档: 先剪掉 NUL, 剪完为空就当读不到
+  try {
+    $raw = $raw.Trim([char]0)
+    if ([string]::IsNullOrWhiteSpace(($raw -replace "`0", ''))) { throw '内容为空' }
+    return $raw | ConvertFrom-Json
+  } catch {
+    # 一个坏存档不该崩掉整个工具: 当"读不到"处理, 只报是哪个文件要重存
+    Warn-BadFile $path '存档已损坏'
+    return $null
+  }
 }
 
 function Get-CurrentEmail {
@@ -48,12 +68,26 @@ function Get-CredInfo($path) {
   $c  = $o.claudeAiOauth
   $rt = [string]$c.refreshToken
   if ([string]::IsNullOrWhiteSpace($rt)) { return $null }
-  return [pscustomobject]@{
-    Sub         = [string]$c.subscriptionType
-    Tier        = [string]$c.rateLimitTier
-    RefreshExp  = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$c.refreshTokenExpiresAt).LocalDateTime
-    Fingerprint = $rt.Substring($rt.Length - 8)   # 只用尾段做身份比对, 从不打印完整 token
+  # 过期时间非数字 / token 不足 8 位也只当"读不到", 别让一个畸形存档崩掉整个遍历
+  try {
+    return [pscustomobject]@{
+      Sub         = [string]$c.subscriptionType
+      Tier        = [string]$c.rateLimitTier
+      RefreshExp  = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$c.refreshTokenExpiresAt).LocalDateTime
+      Fingerprint = $rt.Substring([Math]::Max(0, $rt.Length - 8))   # 只用尾段做身份比对, 从不打印完整 token
+    }
+  } catch {
+    Warn-BadFile $path '存档字段异常'
+    return $null
   }
+}
+
+function Get-MetaEmail($archivePath) {
+  # token 每次刷新尾 8 位就变, 邮箱不会: 指纹认不出时拿它兜底认领同一个账号
+  $base = [System.IO.Path]::GetFileNameWithoutExtension($archivePath)
+  $m = Read-Json (Join-Path $Store ($base + '.meta.json'))
+  if ($null -eq $m) { return '' }
+  return [string]$m.email
 }
 
 function To-SafeName($s) {
@@ -175,11 +209,12 @@ function Clear-CachedProfile {
 
 function Show-List {
   $cur = Get-CredInfo $Creds
+  $curMail = Get-CurrentEmail
   Write-Host ""
   Write-Host "当前登录: " -NoNewline
   if ($null -eq $cur) { Write-Host "(未登录)" -ForegroundColor Red }
   else {
-    $mail = Get-CurrentEmail
+    $mail = $curMail
     if ([string]::IsNullOrWhiteSpace($mail)) { $mail = '(账户名待 claude 下次启动时重新拉取)' }
     Write-Host ("{0}   {1} / {2}" -f $mail, $cur.Sub, $cur.Tier) -ForegroundColor White
   }
@@ -191,20 +226,31 @@ function Show-List {
     return
   }
   Write-Host "已保存的账号 (双击对应的 bat 就切过去):"
+  $anyLoose = $false
   foreach ($f in $files) {
     $i = Get-CredInfo $f.FullName
-    if ($null -eq $i) { continue }
+    if ($null -eq $i) {
+      # 坏存档也要在列表里留一行: 否则这个账号凭空消失, 用户不知道它出了什么事
+      Write-Host ("  {0,-34} [存档已损坏, /login 该账号后双击「{1}」重新保存即可修复]" -f ($SwitchPrefix + $f.BaseName + '.bat'), $RegisterBat) -ForegroundColor Yellow
+      continue
+    }
     # bat 被误删过就顺手补回来, 避免存档还在却没法双击切换
     $batName = $SwitchPrefix + $f.BaseName + '.bat'
     if (-not (Test-Path (Join-Path $Here $batName))) { Write-SwitchBat $f.BaseName | Out-Null }
     $m = Read-Json (Join-Path $Store ($f.BaseName + '.meta.json'))
     $mail = ''; if ($null -ne $m) { $mail = [string]$m.email }
-    $mark = '  '; if ($null -ne $cur -and $i.Fingerprint -eq $cur.Fingerprint) { $mark = '* ' }
+    # 指纹对上就是这一份; token 刷新后对不上, 退一步用邮箱认出"是同一个账号的存档"
+    $mark = '  '
+    if ($null -ne $cur) {
+      if ($i.Fingerprint -eq $cur.Fingerprint) { $mark = '* ' }
+      elseif (-not [string]::IsNullOrWhiteSpace($curMail) -and $mail -eq $curMail) { $mark = '~ '; $anyLoose = $true }
+    }
     $flag = ''; if ($i.RefreshExp -lt (Get-Date)) { $flag = '   [已过期, 需重新 login]' }
     Write-Host ("{0}{1,-34} {2,-32} {3,-6} 有效至 {4:yyyy-MM-dd}{5}" -f $mark, $batName, $mail, $i.Sub, $i.RefreshExp, $flag)
   }
   Write-Host ""
   Write-Host "*  = 当前正在用的账户" -ForegroundColor DarkGray
+  if ($anyLoose) { Write-Host "~  = 同一个账号的存档 (token 已刷新, 认不出具体是哪一份)" -ForegroundColor DarkGray }
 }
 
 function Do-Register {
@@ -214,6 +260,13 @@ function Do-Register {
   }
   $mail = Get-CurrentEmail
   $cur  = Get-CredInfo $Creds
+  # 凭据本体也可能被断电写成 NUL: 这时绝不能把坏文件当好存档拷进存档库还报"注册成功"
+  if ($null -eq $cur) {
+    Write-Host ""
+    Write-Host "当前登录凭据读不出来 —— .credentials.json 已损坏或字段异常, 无法保存。" -ForegroundColor Red
+    Write-Host "请在 Claude Code 里重新 /login, 再双击「$RegisterBat」。" -ForegroundColor Yellow
+    exit 1
+  }
   Write-Host ""
   if ([string]::IsNullOrWhiteSpace($mail)) {
     Write-Host "当前登录: (账户名暂不可读, 不影响注册)   $($cur.Sub) / $($cur.Tier)" -ForegroundColor White
@@ -290,20 +343,38 @@ function Do-Use {
 
   # 先把当前登录态存回去, 免得切过去就找不回来
   if ($null -ne $cur) {
+    $archives = @(Get-ChildItem $Store -Filter '*.json' | Where-Object { $_.Name -notlike '*.meta.json' })
     $curName = $null
-    foreach ($f in @(Get-ChildItem $Store -Filter '*.json' | Where-Object { $_.Name -notlike '*.meta.json' })) {
+    foreach ($f in $archives) {
       $i = Get-CredInfo $f.FullName
       # 已注册过同一个账户就沿用那个名字, 别按邮箱前缀再存一份重复的
       if ($null -ne $i -and $i.Fingerprint -eq $cur.Fingerprint) { $curName = $f.BaseName; break }
     }
+    if ([string]::IsNullOrWhiteSpace($curName) -and -not [string]::IsNullOrWhiteSpace($mail)) {
+      # 指纹对不上时按邮箱认领同账号的旧存档, 但必须排除目标 $n —— 认领它就等于先把要读走的那份覆盖掉
+      # 同邮箱多份时取谁都行: 都是同一账号的旧 token, 被当前活 token 覆盖的语义完全等价, 故不再按时间排序
+      $same = @($archives | Where-Object { $_.BaseName -ne $n -and (Get-MetaEmail $_.FullName) -eq $mail })
+      if ($same.Count -gt 0) { $curName = $same[0].BaseName }
+    }
+    # 双保险: 存回的名字绝不能等于目标, 否则 Save-Creds 先把 $n.json 写成当前凭据, 再拷回来就成了空转
+    if ($curName -eq $n) { $curName = $null }
+    $isNewName = $false
     if ([string]::IsNullOrWhiteSpace($curName)) {
       $curName = 'previous'
       if ($mail -match '^([^@]+)@') { $curName = To-SafeName $Matches[1] }
-      Write-Host "原账户尚未注册过, 已自动存档为 '$curName'" -ForegroundColor DarkGray
+      # 邮箱前缀也可能正好等于目标名 (Arrems.aka -> Arremsaka), 撞上就退回 previous
+      if ($curName -eq $n) { $curName = 'previous' }
+      $isNewName = $true
     }
-    Save-Creds $curName
-    Write-SwitchBat $curName | Out-Null
-    Write-Host "原账户 '$curName' 已存好, 可随时双击切回。" -ForegroundColor DarkGray
+    if ($curName -eq $n) {
+      # 名字仍与目标撞车(账号名恰好就叫 previous): 宁可不存回, 也绝不覆盖马上要读走的存档
+      Write-Host "当前登录与 '$n' 同名同号, 已跳过存回以免覆盖目标存档。" -ForegroundColor DarkGray
+    } else {
+      if ($isNewName) { Write-Host "原账户尚未注册过, 已自动存档为 '$curName'" -ForegroundColor DarkGray }
+      Save-Creds $curName
+      Write-SwitchBat $curName | Out-Null
+      Write-Host "原账户 '$curName' 已存好, 可随时双击切回。" -ForegroundColor DarkGray
+    }
   }
 
   Copy-Item $src $Creds -Force
