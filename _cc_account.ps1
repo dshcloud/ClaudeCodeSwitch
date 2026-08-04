@@ -234,9 +234,8 @@ function Show-List {
       Write-Host ("  {0,-34} [存档已损坏, /login 该账号后双击「{1}」重新保存即可修复]" -f ($SwitchPrefix + $f.BaseName + '.bat'), $RegisterBat) -ForegroundColor Yellow
       continue
     }
-    # bat 被误删过就顺手补回来, 避免存档还在却没法双击切换
+    # 删掉的 bat 绝不自动补回 (删 bat = 用户不想要它); 重新注册或切换存回时才会生成
     $batName = $SwitchPrefix + $f.BaseName + '.bat'
-    if (-not (Test-Path (Join-Path $Here $batName))) { Write-SwitchBat $f.BaseName | Out-Null }
     $m = Read-Json (Join-Path $Store ($f.BaseName + '.meta.json'))
     $mail = ''; if ($null -ne $m) { $mail = [string]$m.email }
     # 指纹对上就是这一份; token 刷新后对不上, 退一步用邮箱认出"是同一个账号的存档"
