@@ -12,7 +12,7 @@
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Position=0)][ValidateSet('register','use','list')][string]$Action = 'list',
+  [Parameter(Position=0)][ValidateSet('register','use','list','remove')][string]$Action = 'list',
   [string]$Name,
   [switch]$Force,
   [switch]$NoPrompt
@@ -26,10 +26,11 @@ $Store  = Join-Path $Root 'accounts'
 $Here   = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not (Test-Path $Store)) { New-Item -ItemType Directory -Force -Path $Store | Out-Null }
 
-# 文件名就是使用说明: 光看名字要能知道什么时候点哪个。改名只改这三行
+# 文件名就是使用说明: 光看名字要能知道什么时候点哪个。改名只改这四行
 $RegisterBat  = '1、新账号登录后-点我保存.bat'
 $SwitchPrefix = '2、点我切换到-'
 $ListBat      = '3、查看已保存的账号.bat'
+$RemoveBat    = '4、删除不要的账号.bat'
 
 $script:WarnedPaths = @{}
 function Warn-BadFile($path, $what) {
@@ -252,6 +253,49 @@ function Show-List {
   if ($anyLoose) { Write-Host "~  = 同一个账号的存档 (token 已刷新, 认不出具体是哪一份)" -ForegroundColor DarkGray }
 }
 
+function Remove-AccountFiles($base) {
+  # 存档 + meta + 对应切换 bat 一起删, 不留半截
+  foreach ($p in @((Join-Path $Store ($base + '.json')), (Join-Path $Store ($base + '.meta.json')), (Join-Path $Here ($SwitchPrefix + $base + '.bat')))) {
+    if (Test-Path $p) { Remove-Item $p -Force }
+  }
+}
+
+function Do-Remove {
+  $files = @(Get-ChildItem $Store -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.meta.json' })
+  if ($files.Count -eq 0) {
+    Write-Host "存档库是空的, 没有可删的账号。" -ForegroundColor Yellow
+    return
+  }
+  $n = $Name
+  if ([string]::IsNullOrWhiteSpace($n)) {
+    if ($NoPrompt) { Write-Host "-NoPrompt 下必须用 -Name 指定要删哪个 (或 all)。" -ForegroundColor Red; exit 1 }
+    Write-Host ""
+    Write-Host "已保存的账号:"
+    foreach ($f in $files) {
+      Write-Host ("  {0,-20} {1}" -f $f.BaseName, (Get-MetaEmail $f.FullName))
+    }
+    Write-Host ""
+    $n = Read-Host "要删哪个 (输名字; all = 全部删光; 直接回车 = 取消)"
+    if ([string]::IsNullOrWhiteSpace($n)) { Write-Host "已取消。"; return }
+  }
+  if ($n -eq 'all') {
+    if (-not $Force -and -not $NoPrompt) {
+      $ans = Read-Host "确定删掉全部 $($files.Count) 个存档和它们的切换 bat? [y/N]"
+      if ($ans -notmatch '^[Yy]') { Write-Host "已取消。" -ForegroundColor Red; return }
+    }
+    foreach ($f in $files) { Remove-AccountFiles $f.BaseName }
+    Write-Host "已全部删除: $($files.Count) 个存档 + 对应切换 bat。" -ForegroundColor Green
+    return
+  }
+  $n = To-SafeName $n
+  if (-not (Test-Path (Join-Path $Store ($n + '.json')))) {
+    Write-Host "没有名为 '$n' 的存档。" -ForegroundColor Red
+    exit 1
+  }
+  Remove-AccountFiles $n
+  Write-Host "已删除: $n (存档 + 切换 bat)" -ForegroundColor Green
+}
+
 function Do-Register {
   if (-not (Test-Path $Creds)) {
     Write-Host "当前没有登录凭据 —— 先在 Claude Code 里 /login, 再运行本工具。" -ForegroundColor Red
@@ -392,4 +436,5 @@ switch ($Action) {
   'register' { Do-Register }
   'use'      { Do-Use }
   'list'     { Show-List }
+  'remove'   { Do-Remove }
 }
